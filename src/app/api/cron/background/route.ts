@@ -14,8 +14,14 @@ export async function GET(request: Request) {
       !timingSafeEqual(Buffer.from(authorization), Buffer.from(expected))) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!usesVercelJobs()) return Response.json({ skipped: true, provider: "inngest" });
   try {
+    if (!usesVercelJobs()) {
+      if (process.env.LIBRETAX_BACKGROUND_HANDOFF !== "true") {
+        return Response.json({ skipped: true, provider: "inngest" });
+      }
+      const { handoffVercelJobs } = await import("@/lib/background/handoff");
+      return Response.json({ provider: "inngest", ...await handoffVercelJobs() });
+    }
     const scheduled = await enqueueSchedules();
     const processed = await drainJobs();
     return Response.json({ provider: "vercel", scheduled, processed });

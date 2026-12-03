@@ -24,7 +24,7 @@ export const CANONICAL_INNGEST_FUNCTIONS: InngestFunctionDefinition[] = [
     id: "sync-products-dispatcher",
     file: "src/jobs/syncProductsJob.ts",
     triggerType: "cron",
-    triggerValue: "*/15 * * * *",
+    triggerValue: "0 * * * *",
   },
   {
     id: "sync-products-tenant-worker",
@@ -52,13 +52,13 @@ export const CANONICAL_INNGEST_FUNCTIONS: InngestFunctionDefinition[] = [
     id: "refresh-meli-tokens",
     file: "src/jobs/refreshMeliTokensJob.ts",
     triggerType: "cron",
-    triggerValue: "0 */6 * * *",
+    triggerValue: "0 * * * *",
   },
   {
     id: "mass-promotions",
     file: "src/jobs/massPromotionsJob.ts",
     triggerType: "event",
-    triggerValue: "promotions/mass.apply",
+    triggerValue: "meli/promotions.mass_create",
   },
   {
     id: "competitor-analysis",
@@ -76,7 +76,7 @@ export const CANONICAL_INNGEST_FUNCTIONS: InngestFunctionDefinition[] = [
     id: "apply-subscription-downgrades",
     file: "src/jobs/applySubscriptionDowngradesJob.ts",
     triggerType: "cron",
-    triggerValue: "0 1 * * *",
+    triggerValue: "0 * * * *",
   },
   {
     id: "meli-shipments-webhook",
@@ -110,19 +110,19 @@ export const CANONICAL_INNGEST_FUNCTIONS: InngestFunctionDefinition[] = [
     id: "reconcile-shipments-dispatcher",
     file: "src/jobs/reconciliationJobs.ts",
     triggerType: "cron",
-    triggerValue: "0 */2 * * *",
+    triggerValue: "0 */6 * * *",
   },
   {
     id: "reconcile-cancellations-dispatcher",
     file: "src/jobs/reconciliationJobs.ts",
     triggerType: "cron",
-    triggerValue: "0 * * * *",
+    triggerValue: "0 */3 * * *",
   },
   {
     id: "orders-deep-reconciliation",
     file: "src/jobs/reconciliationJobs.ts",
     triggerType: "cron",
-    triggerValue: "0 */4 * * *",
+    triggerValue: "0 4 * * *",
   },
 ];
 
@@ -198,7 +198,7 @@ export function auditInngestRegistry(): { passed: boolean; errors: string[] } {
     errors.forEach((e) => console.error(`   - ${e}`));
     return { passed: false, errors };
   } else {
-    console.log("✅ INNGEST REGISTRY AUDIT PASSED (12 Canonical Functions, 0 Dormant/Orphan)");
+    console.log(`✅ INNGEST REGISTRY AUDIT PASSED (${CANONICAL_INNGEST_FUNCTIONS.length} canonical functions)`);
     return { passed: true, errors: [] };
   }
 }

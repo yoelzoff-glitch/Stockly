@@ -32,10 +32,12 @@ export const fullReplenishmentAnalysisJob = defineJob(
         return [explicitTenantId];
       }
 
-      const { data: accounts } = await supabase
+      const { data: accounts, error } = await supabase
         .from("meli_accounts")
-        .select("tenant_id")
-        .eq("status", "connected");
+        .select("tenant_id, tenants!meli_accounts_tenant_id_fkey!inner(is_demo)")
+        .eq("status", "connected")
+        .eq("tenants.is_demo", false);
+      if (error) throw new Error(error.message);
 
       return Array.from(new Set(accounts?.map((a) => a.tenant_id) || []));
     });

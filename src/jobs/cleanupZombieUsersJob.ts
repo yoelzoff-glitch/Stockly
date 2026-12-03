@@ -7,7 +7,7 @@ export const cleanupZombieUsersJob = defineJob(
   { 
     id: "cleanup-zombie-users", 
     name: "Cleanup Zombie Users",
-    triggers: [{ cron: "0 * * * *" }] // Run every hour
+    triggers: [{ cron: "0 3 * * *" }] // Run daily
   },
   async ({ step }) => {
     await step.run("delete-zombie-users", async () => {

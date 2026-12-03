@@ -35,6 +35,7 @@ function query(table: string) {
     gte: (k: string, v: any) => { predicates.push(r => r[k] >= v); return q; },
     order: () => q,
     range: (a: number, b: number) => { start = a; end = b + 1; return q; },
+    or: () => q,
     limit: (n: number) => { end = n; return q; },
     single: () => { one = true; return q; },
     maybeSingle: () => { one = true; return q; },
@@ -213,7 +214,7 @@ test("failed snapshot reads abort instead of replacing historical costs", async 
   assert.ok(!writes.includes("orders"));
 });
 
-test("missing multiget entry falls back to shipment detail before freezing costs", async () => {
+test("shipment details are read directly before freezing costs", async () => {
   const base = api;
   api = async args => args.endpoint.includes("?ids=") ? [{ code: 404 }] : base(args);
   await syncOrders(tenantId, "123");
@@ -223,7 +224,7 @@ test("missing multiget entry falls back to shipment detail before freezing costs
 
 test("unknown shipping cost fails instead of silently storing zero", async () => {
   const base = api;
-  api = async args => args.endpoint.includes("shipments") ? [{ code: 200, body: { ...shipment, shipping_option: undefined } }] : base(args);
+  api = async args => args.endpoint.includes("shipments") ? { ...shipment, shipping_option: undefined } : base(args);
   await assert.rejects(syncOrders(tenantId, "123"), /cost is not available/);
   assert.equal(tables.shipments?.length || 0, 0);
 });
@@ -263,8 +264,8 @@ test("exhausted order retries record dead letter with the original event", async
 
 test("valid zero shipping cost is persisted, not classified as missing", async () => {
   const base = api;
-  api = async args => args.endpoint.includes("?ids=")
-    ? [{ code: 200, body: { ...shipment, shipping_option: { list_cost: 0 } } }]
+  api = async args => args.endpoint === "/shipments/456"
+    ? { ...shipment, shipping_option: { list_cost: 0 } }
     : base(args);
   await syncOrders(tenantId, "123");
   assert.equal(tables.shipments[0].shipping_cost, 0);
@@ -288,4 +289,62 @@ test("one unavailable shipment cannot hide either sale or prevent the other ship
   assert.equal(tables.shipments[0].meli_shipment_id, "456");
   assert.equal(tables.orders.find(o => o.meli_order_id === "124").cost_snapshot_frozen_at, null);
   assert.ok(!writes.includes("meli_sync_state"));
+});
+
+
+test("Inngest cron syncs tenants in durable steps without live event fan-out", async () => {
+  const oldProvider = process.env.LIBRETAX_BACKGROUND_PROVIDER;
+  process.env.LIBRETAX_BACKGROUND_PROVIDER = "inngest";
+  tables.meli_sync_state = [{ tenant_id: tenantId, resource_type: "orders_shipments_repair_v41" }];
+  const steps: string[] = [];
+  const sent: any[] = [];
+  try {
+    await syncOrdersDispatcherJob.handler({ step: {
+      run: async (id: string, fn: any) => { steps.push(id); return fn(); },
+      sendEvent: async (_id: string, events: any[]) => sent.push(...events),
+    } });
+    assert.deepEqual(steps, [`sync-orders-${tenantId}`]);
+    assert.equal(sent.length, 0);
+    assert.equal(tables.orders.length, 1);
+    assert.equal(tables.shipments.length, 1);
+    assert.ok(!apiCalls.some(url => url.startsWith("/shipments?")));
+  } finally {
+    if (oldProvider === undefined) delete process.env.LIBRETAX_BACKGROUND_PROVIDER;
+    else process.env.LIBRETAX_BACKGROUND_PROVIDER = oldProvider;
+  }
+});
+
+test("stale incremental watermark advances only through the bounded successful window", async () => {
+  const original = "2026-09-19T00:00:00.000Z";
+  tables.meli_sync_state = [{ tenant_id: tenantId, resource_type: "orders", last_successful_sync_at: original }];
+  api = async () => ({ results: [], paging: { total: 0 } });
+  await syncOrders(tenantId);
+  const expected = "2026-09-19T05:30:00.000Z"; // 30-minute overlap + six-hour window
+  assert.equal(tables.meli_sync_state[0].last_successful_sync_at, expected);
+  assert.ok(apiCalls.every(url => url.includes(`order.date_last_updated.to=${expected}`)));
+  assert.ok(Date.parse(expected) < Date.now());
+});
+
+
+test("three active accounts are synchronized in two bounded cron steps", async () => {
+  const oldProvider = process.env.LIBRETAX_BACKGROUND_PROVIDER;
+  process.env.LIBRETAX_BACKGROUND_PROVIDER = "inngest";
+  const ids = [tenantId, "second", "third"];
+  tables.tenants = ids.map(id => ({ id, metadata: {} }));
+  tables.meli_accounts = ids.map(id => ({ id, tenant_id: id, meli_user_id: "9", status: "connected" }));
+  tables.meli_sync_state = ids.map(id => ({ tenant_id: id, resource_type: "orders_shipments_repair_v41" }));
+  api = async () => ({ results: [], paging: { total: 0 } });
+  const steps: string[] = [];
+  try {
+    const result = await syncOrdersDispatcherJob.handler({ step: {
+      run: async (id: string, fn: any) => { steps.push(id); return fn(); },
+      sendEvent: async () => { throw new Error("Unnecessary fan-out"); },
+    } });
+    assert.equal(result.dispatched, 3);
+    assert.equal(steps.length, 2);
+    assert.equal(tables.meli_sync_state.filter(row => row.resource_type === "orders").length, 3);
+  } finally {
+    if (oldProvider === undefined) delete process.env.LIBRETAX_BACKGROUND_PROVIDER;
+    else process.env.LIBRETAX_BACKGROUND_PROVIDER = oldProvider;
+  }
 });

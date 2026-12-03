@@ -79,7 +79,8 @@
     "inspect-cancelled-order": "node scratch/inspect-cancelled-order.js",
     "run-cancellations-sync": "tsx scratch/run-cancellations-sync.ts",
     "run-orders-sync-test": "tsx scratch/run-orders-sync-test.ts",
-    "fix-missed-stock-orders": "tsx scratch/fix-missed-stock-orders.ts"
+    "fix-missed-stock-orders": "tsx scratch/fix-missed-stock-orders.ts",
+    "audit:background": "node -r ./tests/setup.cjs --import tsx scripts/audit-inngest-budget.ts"
   },
   "keywords": [],
   "author": "",

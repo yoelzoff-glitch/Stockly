@@ -3,6 +3,7 @@ import { getProducts } from "./getProducts";
 import { createRateLimiter } from "./rateLimiter";
 import { acquireLock, releaseLock } from "@/lib/locks";
 import { logEgressSample } from "@/lib/observability/egress";
+import { RetryAfterError } from "inngest";
 
 function extractSku(item: any): string | null {
   if (item.seller_custom_field) return item.seller_custom_field;
@@ -47,7 +48,7 @@ export async function syncProducts(
       startedAt: executionStartedAt,
       correlationId: options?.correlationId,
     });
-    return 0;
+    throw new RetryAfterError("Product sync is busy", "30s");
   }
 
   const supabase = createAdminClient();

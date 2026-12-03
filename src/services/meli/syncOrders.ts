@@ -22,6 +22,7 @@ export async function syncOrders(
     options?.source ||
     (specificMeliOrderId ? "webhook" : dateFrom ? "cron_deep" : "cron_incremental");
   const executionStartedAt = new Date().toISOString();
+  let completedThrough = executionStartedAt;
 
   const lockKey = `sync-orders:${tenantId}:${specificMeliOrderId || "all"}`;
   const acquired = await acquireLock(lockKey, 15000);
@@ -162,13 +163,19 @@ export async function syncOrders(
         startIso = sevenDaysAgo.toISOString();
       }
       toIso = executionStartedAt;
+      if (executionSource === "cron_incremental") {
+        // A stale watermark must not turn every retry into a multi-week scan.
+        // The next tick continues from this boundary; daily recovery is separate.
+        toIso = new Date(Math.min(Date.parse(executionStartedAt), Date.parse(startIso) + 6 * 3600000)).toISOString();
+        completedThrough = toIso;
+      }
     }
     rawOrders = await getOrders(tenantId, meli_user_id, startIso, toIso);
   }
 
   if (rawOrders.length === 0) {
     if (!specificMeliOrderId && !dateFrom) {
-      await advanceOrdersWatermark(supabase, tenantId, executionStartedAt);
+      await advanceOrdersWatermark(supabase, tenantId, completedThrough);
     }
 
     await recordSyncExecution({
@@ -220,52 +227,23 @@ export async function syncOrders(
     });
   }
 
-  // 2.5 Fetch shipment details using multiget to resolve flex zones
+  // The public shipment API exposes /shipments/:id, not /shipments?ids=.
+  // Bound parallel reads and reuse their responses for cost snapshots/persistence.
   const shipmentIds = [...new Set(rawOrders
     .map((o: any) => o.shipping?.id)
     .filter((id: any) => id).map(String))];
-
   const shipmentsMap: Record<string, any> = {};
   const shipmentErrors: string[] = [];
-  if (shipmentIds.length > 0) {
-    // ML allows up to 50 ids per multiget request
-    for (let i = 0; i < shipmentIds.length; i += 50) {
-      const chunk = shipmentIds.slice(i, i + 50);
-      const endpoint = `/shipments?ids=${chunk.join(",")}`;
-      try {
-        const shipmentsData = await meliFetch({
-          tenantId,
-          endpoint,
-          method: "GET"
-        });
-        
-        if (Array.isArray(shipmentsData)) {
-          for (const s of shipmentsData) {
-            if (s.code === 200 && s.body) {
-              shipmentsMap[s.body.id.toString()] = s.body;
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Failed to fetch shipments for flex zones:", err);
-      }
-    }
-  }
-
-  // A failed/partial multiget must not freeze an unknown Flex cost as zero.
-  // Reuse these responses when persisting shipments below (no second API read).
-  for (const shipmentId of shipmentIds) {
-    if (!shipmentsMap[shipmentId]) {
+  for (let offset = 0; offset < shipmentIds.length; offset += 4) {
+    await Promise.all(shipmentIds.slice(offset, offset + 4).map(async shipmentId => {
       try {
         const shipment = await getShipment(tenantId, shipmentId);
         if (!shipment?.id) throw new Error(`Shipment ${shipmentId} is not available yet`);
         shipmentsMap[shipmentId] = shipment;
       } catch (error: any) {
-        // Persist sales first, including other healthy orders in this batch.
-        // Report the failure after hydration and keep the watermark unchanged.
         shipmentErrors.push(error?.message || `Failed to fetch shipment ${shipmentId}`);
       }
-    }
+    }));
   }
 
   // 4. Check existing orders for new sales / cancelled transitions and cost snapshots
@@ -306,7 +284,7 @@ export async function syncOrders(
 
   if (validRawOrders.length === 0) {
     if (!specificMeliOrderId && !dateFrom) {
-      await advanceOrdersWatermark(supabase, tenantId, executionStartedAt);
+      await advanceOrdersWatermark(supabase, tenantId, completedThrough);
     }
 
     await recordSyncExecution({
@@ -765,7 +743,7 @@ export async function syncOrders(
 
     // Sprint 40 Phase 4 & Sprint Urgent: Update orders watermark monotonically
     if (!specificMeliOrderId && !dateFrom) {
-      await advanceOrdersWatermark(supabase, tenantId, executionStartedAt);
+      await advanceOrdersWatermark(supabase, tenantId, completedThrough);
     }
 
     // Invalidate Next.js dashboard route caches & tags so refresh immediately reflects the synced orders

@@ -87,7 +87,7 @@ export async function markProductSyncStarted(tenantId: string): Promise<void> {
   const supabase = createAdminClient();
   const nowIso = new Date().toISOString();
 
-  await supabase
+  const { error } = await supabase
     .from("meli_sync_state")
     .upsert(
       {
@@ -99,6 +99,7 @@ export async function markProductSyncStarted(tenantId: string): Promise<void> {
       },
       { onConflict: "tenant_id,resource_type" }
     );
+  if (error) throw new Error(`Cannot start product sync: ${error.message}`);
 }
 
 /**
@@ -110,16 +111,17 @@ export async function markProductSyncFinished(tenantId: string): Promise<boolean
   const nowIso = new Date().toISOString();
 
   // Check if new webhooks arrived during execution
-  const { data: state } = await supabase
+  const { data: state, error: readError } = await supabase
     .from("meli_sync_state")
     .select("products_dirty")
     .eq("tenant_id", tenantId)
     .eq("resource_type", "products")
     .maybeSingle();
 
+  if (readError) throw new Error(readError.message);
   const hasPendingChanges = state?.products_dirty ?? false;
 
-  await supabase
+  const { error } = await supabase
     .from("meli_sync_state")
     .upsert(
       {
@@ -133,6 +135,7 @@ export async function markProductSyncFinished(tenantId: string): Promise<boolean
       { onConflict: "tenant_id,resource_type" }
     );
 
+  if (error) throw new Error(`Cannot finish product sync: ${error.message}`);
   inMemoryScheduledSyncs.delete(tenantId);
   return hasPendingChanges;
 }

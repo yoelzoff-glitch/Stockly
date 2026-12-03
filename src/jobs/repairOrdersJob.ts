@@ -43,13 +43,18 @@ export const repairOrdersJob = defineJob({
     return [...new Set(orders.map(o => String(o.id)))];
   });
 
-  for (const orderId of orderIds) {
-    await step.run(`recover-order-${orderId}`, async () => {
+  // Five orders per durable step bounds retry work while avoiding a paid step
+  // for every historical sale. Each order remains idempotent and lease protected.
+  for (let offset = 0; offset < orderIds.length; offset += 5) {
+    const batch = orderIds.slice(offset, offset + 5);
+    await step.run(`recover-batch-${offset}`, async () => {
+      for (const orderId of batch) {
       const lease = await withOperationLease({
         tenantId, operationType: "sync_orders",
         leaseOwner: `repair-${tenantId}-${orderId}-${Date.now()}`, ttlSeconds: 330,
       }, () => syncOrders(tenantId, orderId, undefined, { source: "cron_deep" }));
       if (!lease.executed) throw new RetryAfterError("Live orders sync holds the lease", "30s");
+      }
     });
   }
   if (repair) await step.run("complete-recovery", async () => {

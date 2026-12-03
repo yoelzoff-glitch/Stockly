@@ -7,12 +7,12 @@ import { logger } from "@/lib/errors/logger";
 const BATCH_PAGE_SIZE = 50;
 
 /**
- * Background safety reconciliation for Shipments: Runs every 2 hours
+ * Background safety reconciliation for Shipments: Runs every 6 hours
  */
 export const reconcileShipmentsDispatcherJob = defineJob(
   {
     id: "reconcile-shipments-dispatcher",
-    triggers: [{ cron: "0 */2 * * *" }],
+    triggers: [{ cron: "0 */6 * * *" }],
   },
   async ({ step }) => {
     const supabase = createAdminClient();
@@ -23,7 +23,8 @@ export const reconcileShipmentsDispatcherJob = defineJob(
       .eq("tenants.is_demo", false)
       .limit(BATCH_PAGE_SIZE);
 
-    if (error || !accounts || accounts.length === 0) {
+    if (error) throw new Error(error.message);
+    if (!accounts || accounts.length === 0) {
       return { reconciled: 0 };
     }
 
@@ -45,6 +46,7 @@ export const reconcileShipmentsDispatcherJob = defineJob(
             tenantId,
             error: err?.message,
           });
+          throw err;
         }
       });
     }
@@ -54,12 +56,12 @@ export const reconcileShipmentsDispatcherJob = defineJob(
 );
 
 /**
- * Background safety reconciliation for Cancellations: Runs every 60 minutes
+ * Background safety reconciliation for Cancellations: Runs every 3 hours
  */
 export const reconcileCancellationsDispatcherJob = defineJob(
   {
     id: "reconcile-cancellations-dispatcher",
-    triggers: [{ cron: "0 * * * *" }],
+    triggers: [{ cron: "0 */3 * * *" }],
   },
   async ({ step }) => {
     const supabase = createAdminClient();
@@ -70,7 +72,8 @@ export const reconcileCancellationsDispatcherJob = defineJob(
       .eq("tenants.is_demo", false)
       .limit(BATCH_PAGE_SIZE);
 
-    if (error || !accounts || accounts.length === 0) {
+    if (error) throw new Error(error.message);
+    if (!accounts || accounts.length === 0) {
       return { reconciled: 0 };
     }
 
@@ -92,6 +95,7 @@ export const reconcileCancellationsDispatcherJob = defineJob(
             tenantId,
             error: err?.message,
           });
+          throw err;
         }
       });
     }
@@ -101,12 +105,12 @@ export const reconcileCancellationsDispatcherJob = defineJob(
 );
 
 /**
- * Sprint 40 Phase 5: Deep Safety Reconciliation for Orders: Runs every 4 hours (7-day historical window)
+ * Sprint 40 Phase 5: Deep Safety Reconciliation for Orders: Runs daily (7-day historical window)
  */
 export const reconcileOrdersDeepDispatcherJob = defineJob(
   {
     id: "orders-deep-reconciliation",
-    triggers: [{ cron: "0 */4 * * *" }],
+    triggers: [{ cron: "0 4 * * *" }],
   },
   async ({ step }) => {
     const isDeepEnabled = process.env.LIBRETAX_DEEP_ORDER_RECONCILIATION !== "false";
@@ -125,6 +129,7 @@ export const reconcileOrdersDeepDispatcherJob = defineJob(
       if (!accounts?.length) break;
       const tenantIds = [...new Set(accounts.map(a => a.tenant_id))];
       await step.sendEvent(`deep-orders-${offset}`, tenantIds.map(tenantId => ({
+        id: `daily-orders-repair:${tenantId}:${new Date().toISOString().slice(0, 10)}`,
         name: "meli/orders.repair.requested" as any,
         data: { tenantId, dateFrom: new Date(Date.now() - 7 * 86400000).toISOString(), source: "cron_deep" },
       })));

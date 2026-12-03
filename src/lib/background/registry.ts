@@ -15,7 +15,12 @@ export const jobDefinitions = new Map<string, JobDefinition>();
 // to the Vercel worker without relying on private Inngest runtime APIs.
 export const defineJob: typeof inngest.createFunction = ((options: any, handler: any) => {
   jobDefinitions.set(options.id, { ...options, handler });
-  return inngest.createFunction(options, handler);
+  // Recovery of persisted cron receipts must target the original handler.
+  // Keep the original triggers in the Vercel registry to avoid extra schedules.
+  const triggers = options.triggers.some((trigger: any) => trigger.cron)
+    ? [...options.triggers, { event: `libretax/background.recover.${options.id}` }]
+    : options.triggers;
+  return inngest.createFunction({ ...options, triggers }, handler);
 }) as typeof inngest.createFunction;
 
 export function usesVercelJobs() {

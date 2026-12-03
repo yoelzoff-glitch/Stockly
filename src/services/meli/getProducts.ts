@@ -16,6 +16,7 @@ export async function getProducts(tenantId: string, meliUserId: string) {
         endpoint: searchUrl,
         method: "GET"
       });
+      if (!data || !Array.isArray(data.results)) throw new Error("Invalid product search response");
       
       if (data.results && Array.isArray(data.results) && data.results.length > 0) {
         allItemIds = allItemIds.concat(data.results);
@@ -56,15 +57,21 @@ export async function getProducts(tenantId: string, meliUserId: string) {
         method: "GET"
       });
       
+      if (!Array.isArray(itemsData) || itemsData.length !== chunk.length) {
+        throw new Error("Incomplete product detail response");
+      }
       if (Array.isArray(itemsData)) {
         for (const itemResponse of itemsData) {
           if (itemResponse.code === 200 && itemResponse.body) {
             allItems.push(itemResponse.body);
+          } else if (![404, 410].includes(itemResponse.code)) {
+            throw new Error(`Product detail failed: ${itemResponse.code}`);
           }
         }
       }
     } catch (error) {
       console.error(`Error fetching item details for chunk ${i}:`, error);
+      throw error;
     }
   }
 

@@ -8,7 +8,7 @@ import { startOperationRun, completeOperationRun, partialOperationRun, failOpera
 export const refreshMeliTokensJob = defineJob(
   { 
     id: "refresh-meli-tokens",
-    triggers: [{ cron: "*/30 * * * *" }] // Cada 30 minutos
+    triggers: [{ cron: "0 * * * *" }] // Cada hora
   },
   async ({ step, event }) => {
     const correlationId = event?.id || undefined;

@@ -3,6 +3,8 @@ import { inngest } from "@/inngest/client";
 import { registeredJobs } from "@/jobs/registry";
 import { usesVercelJobs } from "@/lib/background/registry";
 
+export const maxDuration = 300;
+
 const handlers = serve({ client: inngest, functions: registeredJobs });
 // A stale Inngest registration must not run jobs after the cutover.
 const disabled = async () => Response.json({ error: "Inngest temporarily disabled", provider: "vercel" }, { status: 503 });

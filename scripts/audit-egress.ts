@@ -535,7 +535,7 @@ export function runEgressAudit(): EgressViolation[] {
         // Rule S40-2: FULL_PRODUCTS_SYNC_HIGH_FREQUENCY
         if (relPath === "src/jobs/syncProductsJob.ts") {
           if (
-            !content.includes("LIBRETAX_PRODUCTS_RECONCILIATION_MODE") ||
+            !content.includes('cron: "0 * * * *"') ||
             !(content.includes("shouldSkipProductCron") || (
               content.includes("productCronDecision(byTenant.get(id)).skip") &&
               content.includes('.select("tenant_id, products_dirty, last_full_sync_at")') &&
@@ -554,15 +554,14 @@ export function runEgressAudit(): EgressViolation[] {
         // Rule S40-3: UNCOLLAPSED_PRODUCT_WEBHOOK
         if (relPath === "src/jobs/syncProductsJob.ts") {
           if (
-            !content.includes("LIBRETAX_PRODUCT_WEBHOOK_COALESCING") ||
-            !content.includes("recordProductItemWebhook") ||
-            !content.includes("markProductSyncStarted")
+            !content.includes("markProductSyncStarted") ||
+            !fs.readFileSync(path.join(rootDir, "src/lib/background/dispatch.ts"), "utf-8").includes("await markProductCatalogDirty(event.data.tenantId)")
           ) {
             violations.push({
               file: relPath,
               category: "UNCOLLAPSED_PRODUCT_WEBHOOK",
               line: 1,
-              message: `syncProductsJob must coalesce product item webhooks with a debounce window and state tracking.`,
+              message: `syncProductsJob must persist dirty state before dispatching product item webhooks.`,
             });
           }
         }
@@ -632,13 +631,13 @@ export function runEgressAudit(): EgressViolation[] {
           if (
             !content.includes("orders-deep-reconciliation") ||
             !content.includes("LIBRETAX_DEEP_ORDER_RECONCILIATION") ||
-            !content.includes("0 */4 * * *")
+            !content.includes("0 4 * * *")
           ) {
             violations.push({
               file: relPath,
               category: "UNBOUNDED_PERIODIC_RECONCILIATION",
               line: 1,
-              message: `Deep reconciliation must be bounded to low frequency (e.g. 4h) and guarded by LIBRETAX_DEEP_ORDER_RECONCILIATION.`,
+              message: `Deep reconciliation must be bounded to a daily schedule and guarded by LIBRETAX_DEEP_ORDER_RECONCILIATION.`,
             });
           }
         }
