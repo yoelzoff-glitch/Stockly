@@ -1,5 +1,12 @@
 import { meliFetch } from "./client";
 
+const ITEM_FETCH_CONCURRENCY = 6;
+
+function isRemovedItemError(error: any): boolean {
+  const status = error?.statusCode ?? error?.status;
+  return status === 404 || status === 410;
+}
+
 export async function getProducts(tenantId: string, meliUserId: string) {
   let allItemIds: string[] = [];
   
@@ -38,42 +45,56 @@ export async function getProducts(tenantId: string, meliUserId: string) {
     throw error;
   }
 
-  if (allItemIds.length === 0) {
+  const uniqueItemIds = Array.from(new Set(allItemIds));
+  if (uniqueItemIds.length === 0) {
     return [];
   }
 
-  // 2. Fetch full details for all items in batches of 20 (multiget)
-  const allItems: any[] = [];
-  const chunkSize = 20;
-  
-  for (let i = 0; i < allItemIds.length; i += chunkSize) {
-    const chunk = allItemIds.slice(i, i + chunkSize);
-    const idsString = chunk.join(",");
-    
-    try {
-      const itemsData = await meliFetch({
-        tenantId,
-        endpoint: `/items?ids=${idsString}`,
-        method: "GET"
-      });
-      
-      if (!Array.isArray(itemsData) || itemsData.length !== chunk.length) {
-        throw new Error("Incomplete product detail response");
+  // 2. Fetch full details via /items/:id with bounded concurrency.
+  // Mercado Libre is deprecating the /items?ids= multiget endpoint (403 ResourceDeprecated).
+  const results: Array<any | null> = new Array(uniqueItemIds.length).fill(null);
+  let nextIndex = 0;
+  let firstError: unknown = null;
+
+  const workerCount = Math.min(ITEM_FETCH_CONCURRENCY, uniqueItemIds.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!firstError) {
+      const index = nextIndex++;
+      if (index >= uniqueItemIds.length) {
+        break;
       }
-      if (Array.isArray(itemsData)) {
-        for (const itemResponse of itemsData) {
-          if (itemResponse.code === 200 && itemResponse.body) {
-            allItems.push(itemResponse.body);
-          } else if (![404, 410].includes(itemResponse.code)) {
-            throw new Error(`Product detail failed: ${itemResponse.code}`);
-          }
+
+      const itemId = uniqueItemIds[index];
+      try {
+        const itemData = await meliFetch({
+          tenantId,
+          endpoint: `/items/${encodeURIComponent(itemId)}`,
+          method: "GET"
+        });
+
+        if (!itemData || typeof itemData !== "object" || !itemData.id) {
+          throw new Error(`Incomplete product detail response: ${itemId}`);
         }
+
+        results[index] = itemData;
+      } catch (error: any) {
+        if (isRemovedItemError(error)) {
+          continue;
+        }
+        console.error(`Error fetching item details for ${itemId}:`, error);
+        if (!firstError) {
+          firstError = error;
+        }
+        break;
       }
-    } catch (error) {
-      console.error(`Error fetching item details for chunk ${i}:`, error);
-      throw error;
     }
+  });
+
+  await Promise.all(workers);
+
+  if (firstError) {
+    throw firstError;
   }
 
-  return allItems;
+  return results.filter((item): item is any => item !== null);
 }

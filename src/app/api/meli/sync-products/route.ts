@@ -7,6 +7,8 @@ import { startOperationRun, completeOperationRun, failOperationRun } from "@/lib
 import { requireTenantContext, toAuthErrorResponse } from "@/lib/security/tenantAuth";
 import { assertTenantWritable } from "@/lib/demo/assert-demo-write-allowed";
 
+export const maxDuration = 300;
+
 export async function POST(request: Request) {
   const correlationId = getOrCreateCorrelationId(request);
 
